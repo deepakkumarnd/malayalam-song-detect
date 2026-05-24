@@ -38,7 +38,7 @@ songs/
 The pipeline creates these directories alongside your songs:
 ```
 songs/
-├── chunks_10x5/          # 10s chunks, 5s step
+├── chunks_10x5/          # 10s WAV chunks, 5s step
 └── spectrograms_10x5/    # 224x224 mel spectrogram PNGs
 ```
 

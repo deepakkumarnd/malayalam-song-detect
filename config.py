@@ -17,4 +17,4 @@ class ModelConfig:
     image_size: tuple[int, int] = (224, 224)
 
 
-config = ModelConfig()
+config = ModelConfig(chunk_duration=5, step_duration=1)

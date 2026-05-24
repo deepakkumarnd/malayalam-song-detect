@@ -23,7 +23,6 @@ def generate(input_dir: Path, output_dir: Path) -> None:
 
     for audio_path in audio_files:
         out_path = output_dir / f"{audio_path.stem}.png"
-        print(f"Processing: {audio_path.name} → {out_path.name}")
 
         try:
             mel = to_mel_spectrogram(audio_path)
@@ -51,7 +50,7 @@ def main() -> None:
         parser.error(f"Not a directory: {args.input_dir}")
 
     suffix = f"{int(config.chunk_duration)}x{int(config.step_duration)}"
-    output_dir = args.output_dir or args.input_dir.parent / f"spectrograms_{suffix}"
+    output_dir = args.output_dir or Path("tmp") / f"spectrograms_{suffix}"
     generate(args.input_dir, output_dir)
 
 

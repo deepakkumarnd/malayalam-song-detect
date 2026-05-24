@@ -1,6 +1,7 @@
 import torch
 import torchaudio
 import torchaudio.transforms as T
+import torchaudio.functional as AF
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
@@ -15,6 +16,18 @@ def load_audio(path: str | Path) -> tuple[torch.Tensor, int]:
     return waveform, sample_rate
 
 
+def _normalize_amplitude(waveform: torch.Tensor) -> torch.Tensor:
+    peak = waveform.abs().max()
+    if peak > 0:
+        waveform = waveform / peak
+    return waveform
+
+
+def _reduce_noise(mel_db: torch.Tensor) -> torch.Tensor:
+    noise_floor = mel_db.min(dim=-1, keepdim=True).values
+    return torch.clamp(mel_db - noise_floor, min=0.0)
+
+
 def waveform_to_mel(
     waveform: torch.Tensor,
     sample_rate: int,
@@ -22,9 +35,15 @@ def waveform_to_mel(
     hop_length: int = 512,
     n_mels: int = 128,
     target_sample_rate: int = 16000,
+    denoise: bool = True,
 ) -> torch.Tensor:
     if sample_rate != target_sample_rate:
         waveform = T.Resample(sample_rate, target_sample_rate)(waveform)
+
+    waveform = _normalize_amplitude(waveform)
+
+    if denoise:
+        waveform = AF.highpass_biquad(waveform, target_sample_rate, cutoff_freq=80.0)
 
     mel = T.MelSpectrogram(
         sample_rate=target_sample_rate,
@@ -32,7 +51,12 @@ def waveform_to_mel(
         hop_length=hop_length,
         n_mels=n_mels,
     )(waveform)
-    return T.AmplitudeToDB()(mel)
+    mel_db = T.AmplitudeToDB()(mel)
+
+    if denoise:
+        mel_db = _reduce_noise(mel_db)
+
+    return mel_db
 
 
 def to_mel_spectrogram(
@@ -97,7 +121,6 @@ def show_spectrogram(
     if save_path:
         dpi = 100 if not show_labels else 150
         fig.savefig(save_path, dpi=dpi, bbox_inches=None if not show_labels else "tight", pad_inches=0)
-        print(f"Saved to {save_path}")
     else:
         plt.show()
 

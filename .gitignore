@@ -12,3 +12,4 @@ wheels/
 # Project data and outputs
 models/
 songs/
+tmp/

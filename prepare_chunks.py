@@ -1,5 +1,6 @@
 import argparse
 import torchaudio
+import torchaudio.functional as AF
 import torch
 from pathlib import Path
 
@@ -8,12 +9,23 @@ from config import config
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
 
+VOCAL_THRESHOLD = 0.02  # RMS in vocal band below this is considered non-vocal
+VOCAL_LOW_HZ   = 300.0  # Lower bound of human vocal range
+VOCAL_HIGH_HZ  = 3400.0 # Upper bound of human vocal range
+
 
 def load_audio(path: Path) -> tuple[torch.Tensor, int]:
     waveform, sample_rate = torchaudio.load(str(path))
     if waveform.shape[0] > 1:
         waveform = waveform.mean(dim=0, keepdim=True)
     return waveform, sample_rate
+
+
+def has_vocal_activity(waveform: torch.Tensor, sample_rate: int) -> bool:
+    vocal_band = AF.highpass_biquad(waveform, sample_rate, cutoff_freq=VOCAL_LOW_HZ)
+    vocal_band = AF.lowpass_biquad(vocal_band, sample_rate, cutoff_freq=VOCAL_HIGH_HZ)
+    rms = torch.sqrt(torch.mean(vocal_band ** 2))
+    return rms.item() >= VOCAL_THRESHOLD
 
 
 def chunk_audio(
@@ -43,7 +55,7 @@ def prepare_chunks(
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    song_files = [f for f in input_dir.iterdir() if f.suffix.lower() in AUDIO_EXTENSIONS]
+    song_files = [f for f in input_dir.iterdir() if f.is_file() and f.suffix.lower() in AUDIO_EXTENSIONS]
     if not song_files:
         print(f"No audio files found in {input_dir}")
         return
@@ -64,11 +76,17 @@ def prepare_chunks(
             print(f"  Skipped — audio ({duration:.1f}s) shorter than chunk ({chunk_duration}s)")
             continue
 
+        saved = 0
+        skipped = 0
         for chunk_id, chunk in enumerate(chunks):
-            out_path = output_dir / f"{song_id}-{chunk_id}.mp3"
-            torchaudio.save(str(out_path), chunk, sample_rate, format="mp3")
+            if not has_vocal_activity(chunk, sample_rate):
+                skipped += 1
+                continue
+            out_path = output_dir / f"{song_id}-{chunk_id}.wav"
+            torchaudio.save(str(out_path), chunk, sample_rate, format="wav")
+            saved += 1
 
-        print(f"  {len(chunks)} chunks saved")
+        print(f"  {saved} chunks saved, {skipped} silent chunks skipped")
 
     print(f"\nDone. Chunks written to: {output_dir}")
 
@@ -85,7 +103,7 @@ def main() -> None:
         parser.error(f"Not a directory: {args.input_dir}")
 
     suffix = f"{int(args.chunk_duration)}x{int(args.step_duration)}"
-    output_dir = args.output_dir or args.input_dir / f"chunks_{suffix}"
+    output_dir = args.output_dir or Path("tmp") / f"chunks_{suffix}"
 
     print(f"Chunk duration : {args.chunk_duration}s")
     print(f"Step duration  : {args.step_duration}s")

@@ -8,33 +8,30 @@ import numpy as np
 import torch
 from PIL import Image
 
-from config import config
+from config import ModelConfig
 from model import SongClassifier
-from prepare_chunks import chunk_audio, load_audio
+from prepare_chunks import chunk_audio, has_vocal_activity, load_audio
 from spectrogram import waveform_to_mel
 
 
-def mel_to_tensor(mel: torch.Tensor) -> torch.Tensor:
-    """Apply magma colormap to a mel spectrogram and return a (3, H, W) tensor.
-
-    Replicates the pipeline used during training: same colormap, same size.
-    """
+def mel_to_tensor(mel: torch.Tensor, image_size: tuple[int, int]) -> torch.Tensor:
     data = mel.squeeze(0).cpu().numpy()
     norm = mcolors.Normalize(vmin=data.min(), vmax=data.max())
-    rgba = cm.magma(norm(data))                             # (H, W, 4) float64
+    rgba = cm.magma(norm(data))
     img = Image.fromarray((rgba[:, :, :3] * 255).astype(np.uint8))
-    img = img.resize(config.image_size, Image.BILINEAR)
+    img = img.resize(image_size, Image.BILINEAR)
     return torch.from_numpy(np.array(img)).permute(2, 0, 1).float() / 255.0
 
 
 def load_model(
     model_path: Path, device: torch.device
-) -> tuple[SongClassifier, dict[str, int]]:
+) -> tuple[SongClassifier, dict[str, int], ModelConfig]:
     checkpoint = torch.load(model_path, map_location=device, weights_only=True)
     model = SongClassifier(num_classes=checkpoint["num_classes"]).to(device)
     model.load_state_dict(checkpoint["model_state"])
     model.eval()
-    return model, checkpoint["label_map"]
+    cfg = ModelConfig(**checkpoint["config"])
+    return model, checkpoint["label_map"], cfg
 
 
 def find_latest_model(models_dir: Path) -> Path:
@@ -50,15 +47,19 @@ def predict(
 ) -> str:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    model, label_map = load_model(model_path, device)
+    model, label_map, cfg = load_model(model_path, device)
     id_map = {idx: song_id for song_id, idx in label_map.items()}
 
     waveform, sample_rate = load_audio(audio_path)
-    chunks = chunk_audio(waveform, sample_rate, config.chunk_duration, config.step_duration)
+    chunks = chunk_audio(waveform, sample_rate, cfg.chunk_duration, cfg.step_duration)
     if not chunks:
-        raise ValueError(f"Audio too short to produce any {config.chunk_duration}s chunks")
+        raise ValueError(f"Audio too short to produce any {cfg.chunk_duration}s chunks")
 
-    batch = torch.stack([mel_to_tensor(waveform_to_mel(c, sample_rate)) for c in chunks])
+    vocal_chunks = [c for c in chunks if has_vocal_activity(c, sample_rate)]
+    if not vocal_chunks:
+        raise ValueError("No vocal activity detected in any chunk")
+
+    batch = torch.stack([mel_to_tensor(waveform_to_mel(c, sample_rate, target_sample_rate=cfg.sample_rate), cfg.image_size) for c in vocal_chunks])
     batch = batch.to(device)
 
     with torch.no_grad():
