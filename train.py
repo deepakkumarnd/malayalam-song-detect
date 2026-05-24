@@ -109,7 +109,9 @@ def train(
     print(f"Val samples     : {len(val_loader.dataset)}\n")
 
     model = SongClassifier(num_classes=num_classes).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    num_params = sum(p.numel() for p in model.parameters())
+    print(f"Parameters      : {num_params:,}\n")
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     criterion = nn.CrossEntropyLoss()
 
